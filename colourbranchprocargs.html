@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <meta charset="UTF-8">
+  <title>Convert old colour and branch custom block arguments</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+  <header style="background-color: #ff5726;">
+    <h2>Convert sb3: fix custom block colour and branch arguments</h2>
+    <p>Converts the old colour and branch custom block arguments to the new format.</p>
+  </header>
+  <input type="file" id="fileInput" accept=".sb3">
+  <button id="convertBtn" disabled>Convert & Download</button>
+  <pre id="log"></pre>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script>
+    const log = document.getElementById('log');
+    const fileInput = document.getElementById('fileInput');
+    const convertBtn = document.getElementById('convertBtn');
+
+    function logMsg(msg) {
+      log.textContent += msg + '\n';
+    }
+
+    let loadedZip = null;
+    let loadedName = '';
+
+    fileInput.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      loadedName = file.name.replace(/\.sb3$/i, '') + '_argsfixed.sb3';
+      loadedZip = await JSZip.loadAsync(file);
+      logMsg(`Loaded: ${file.name}`);
+      const projectJson = loadedZip.file('project.json');
+      if (!projectJson) {
+        logMsg('ERROR: no project.json found');
+        convertBtn.disabled = true;
+        return;
+      }
+      const content = await projectJson.async('string');
+      const project = JSON.parse(content);
+      let count = 0;
+      for (const target of project?.targets) {
+        if (!target.blocks) continue;
+        let targetCount = 0;
+        for (const [blockId, block] of Object.entries(target.blocks)) {
+          if (!block || typeof block !== 'object' || Array.isArray(block)) continue;
+          if (convertBlock(block)) {
+            count++;
+            targetCount++;
+          }
+        }
+        logMsg(`- ${target.name}: Converted ${targetCount} block(s)`);
+      }
+      logMsg(`Converted ${count} block(s) across ${project?.targets?.length ?? 0} sprite(s)`);
+      loadedZip.file('project.json', JSON.stringify(project));
+      convertBtn.disabled = false;
+    });
+
+    convertBtn.addEventListener('click', async () => {
+      if (!loadedZip) return;
+      const blob = await loadedZip.generateAsync({ type: 'blob' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = loadedName;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      logMsg(`Downloaded: ${loadedName}`);
+      convertBtn.disabled = true;
+    });
+
+    function convertBlock(block) {
+      const opcode = block.opcode;
+      if (!opcode) return false;
+
+      if (!['procedures_prototype', 'procedures_call'].includes(block.opcode)) return false;
+      if (!block.mutation || !block.mutation.proccode) return false;
+      block.mutation.proccode = String(block.mutation.proccode).replace(/%[cr]/g, (c) => {
+        switch(c) {
+          case '%r':
+            return '%c';
+          case '%c':
+            return '%f';
+          default:
+            return c;
+        }
+      });
+
+      return true;
+    }
+  </script>
+</body>
+
+</html>
